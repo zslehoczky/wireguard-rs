@@ -11,6 +11,8 @@ use nix::sys::socket::{
     ControlMessage, ControlMessageOwned, MsgFlags, RecvMsg, SockaddrStorage, recvmsg, sendmsg,
     setsockopt,
 };
+#[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
+use socket2::SockRef;
 use socket2::{Domain, Protocol, SockAddr, Socket};
 
 use wg_traits::Endpoint;
