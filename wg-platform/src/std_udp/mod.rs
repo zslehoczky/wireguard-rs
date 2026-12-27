@@ -173,6 +173,9 @@ impl Reader<StdEndpoint> for StdUDPReader {
         };
 
         remote_endpoint.packet_info = Some(packet_info);
+        remote_endpoint
+            .packet_info_enabled
+            .store(true, Ordering::Release);
 
         Ok((recvmsg_result.bytes, remote_endpoint))
     }
@@ -201,19 +204,36 @@ impl Writer<StdEndpoint> for StdUDPWriter {
         let address: SockaddrStorage = dst.to_address().into();
         let slices_to_read = [IoSlice::new(buf)];
 
-        let control_message = dst.packet_info.as_ref().map(|p| match p {
-            PktInfo::V4(info) => ControlMessage::Ipv4PacketInfo(info),
-            PktInfo::V6(info) => ControlMessage::Ipv6PacketInfo(info),
-        });
+        let control_message = if dst.packet_info_enabled.load(Ordering::Acquire) {
+            dst.packet_info.as_ref().map(|p| match p {
+                PktInfo::V4(info) => ControlMessage::Ipv4PacketInfo(info),
+                PktInfo::V6(info) => ControlMessage::Ipv6PacketInfo(info),
+            })
+        } else {
+            None
+        };
 
         // send packet with ancillary data
-        sendmsg(
+        match sendmsg(
             src.as_raw_fd(),
             &slices_to_read,
             control_message.as_slice(),
             MsgFlags::empty(),
             Some(&address),
-        )?;
+        ) {
+            Ok(_) => {}
+            Err(Errno::EINVAL) if control_message.is_some() => {
+                dst.packet_info_enabled.store(false, Ordering::Release);
+                sendmsg(
+                    src.as_raw_fd(),
+                    &slices_to_read,
+                    &[],
+                    MsgFlags::empty(),
+                    Some(&address),
+                )?;
+            }
+            Err(error) => return Err(error.into()),
+        }
 
         Ok(())
     }
@@ -227,6 +247,7 @@ enum PktInfo {
 pub struct StdEndpoint {
     wrapped: SocketAddr,
     packet_info: Option<PktInfo>, // remote endpoint should be reached via the interface described here
+    packet_info_enabled: AtomicBool,
 }
 
 impl Endpoint for StdEndpoint {
@@ -234,6 +255,7 @@ impl Endpoint for StdEndpoint {
         Self {
             wrapped: addr,
             packet_info: None,
+            packet_info_enabled: AtomicBool::new(false),
         }
     }
 
@@ -243,6 +265,7 @@ impl Endpoint for StdEndpoint {
 
     fn clear_src(&mut self) {
         self.packet_info = None;
+        self.packet_info_enabled.store(false, Ordering::Release);
     }
 }
 
