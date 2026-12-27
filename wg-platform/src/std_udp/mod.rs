@@ -248,7 +248,7 @@ impl StdUDP {
             ),
         };
 
-        debug_assert!(socket_v4.is_some() || socket_v4.is_some());
+        debug_assert!(socket_v4.is_some() || socket_v6.is_some());
 
         // create readers
         let readers = StdUDPReader::create_for_sockets(&socket_v4, &socket_v6);
