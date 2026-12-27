@@ -256,6 +256,8 @@ impl StdUDP {
     fn bind_v4(port: u16) -> io::Result<Socket> {
         let socket = create_socket(Domain::IPV4)?;
         socket.set_reuse_address(true)?;
+        #[cfg(target_os = "macos")]
+        socket.set_reuse_port(true)?;
         set_recv_packet_info_v4(&socket, true)?;
         socket.bind(&create_address_v4(port))?;
         Ok(socket)
@@ -264,6 +266,8 @@ impl StdUDP {
     fn bind_v6(port: u16) -> io::Result<Socket> {
         let socket = create_socket(Domain::IPV6)?;
         socket.set_reuse_address(true)?;
+        #[cfg(target_os = "macos")]
+        socket.set_reuse_port(true)?;
         socket.set_only_v6(true)?;
         set_recv_packet_info_v6(&socket, true)?;
         socket.bind(&create_address_v6(port))?;
