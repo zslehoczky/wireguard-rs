@@ -115,7 +115,7 @@ impl<E: Endpoint, C: Callbacks, T: tun::Writer, B: udp::Writer<E>> ParallelJob
             // remove message in case of failure:
             // to indicate failure and avoid later accidental use of unauthenticated data.
             if !ok {
-                msg.1.truncate(0);
+                msg.1.clear();
             }
         };
 

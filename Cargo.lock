@@ -1336,7 +1336,6 @@ dependencies = [
 name = "wg-platform"
 version = "0.1.4"
 dependencies = [
- "anyhow",
  "hex",
  "libc",
  "log",
