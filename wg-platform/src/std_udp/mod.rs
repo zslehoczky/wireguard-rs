@@ -410,3 +410,46 @@ impl PlatformUDP for StdUDP {
         StdUDP::bind(port)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::thread;
+
+    #[test]
+    fn dropping_owner_stops_reader() {
+        let (mut readers, _writer, owner) = StdUDP::bind(0).unwrap();
+        let reader = readers.pop().unwrap();
+        let (sender, receiver) = mpsc::channel();
+
+        let task = thread::spawn(move || {
+            let mut buf = [0; 1];
+            sender
+                .send(
+                    reader
+                        .read(&mut buf)
+                        .map(|_| ())
+                        .map_err(|error| error.kind()),
+                )
+                .unwrap();
+        });
+
+        thread::sleep(Duration::from_millis(10));
+        drop(owner);
+
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Err(io::ErrorKind::Interrupted)
+        );
+        task.join().unwrap();
+    }
+
+    #[test]
+    fn bind_reuses_port_while_previous_sockets_are_alive() {
+        let (_readers, _writer, owner) = StdUDP::bind(0).unwrap();
+        let port = owner.get_port();
+
+        let (_readers, _writer, _owner) = StdUDP::bind(port).unwrap();
+    }
+}
