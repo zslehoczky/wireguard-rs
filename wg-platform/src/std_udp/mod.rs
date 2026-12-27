@@ -1,6 +1,9 @@
 use std::io::{self, IoSlice, IoSliceMut};
-use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket};
 use std::os::fd::AsRawFd;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use nix::errno::Errno;
 use nix::sys::socket::sockopt::{Ipv4PacketInfo, Ipv6RecvPacketInfo};
@@ -8,10 +11,29 @@ use nix::sys::socket::{
     ControlMessage, ControlMessageOwned, MsgFlags, RecvMsg, SockaddrStorage, recvmsg, sendmsg,
     setsockopt,
 };
-use socket2::{Domain, Protocol, SockAddr, SockRef, Socket};
+use socket2::{Domain, Protocol, SockAddr, Socket};
 
 use wg_traits::Endpoint;
 use wg_traits::udp::{Owner, PlatformUDP, Reader, UDP, Writer};
+
+const UDP_READ_TIMEOUT: Duration = Duration::from_millis(100);
+
+#[derive(Clone)]
+struct ReadControl(Arc<AtomicBool>);
+
+impl ReadControl {
+    fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    fn stop(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
 
 // calculate size of space which can hold either in_pktinfo or in6_pktinfo
 const fn get_pktinfo_buffer_size() -> usize {
@@ -50,30 +72,30 @@ fn set_recv_packet_info_v6(socket: &Socket, value: bool) -> Result<(), Errno> {
     setsockopt(socket, Ipv6RecvPacketInfo, &value)
 }
 
-fn shutdown_socket(socket: &UdpSocket) -> io::Result<()> {
-    SockRef::from(socket).shutdown(Shutdown::Both)
-}
-
 pub struct StdUDPReader {
     wrapped: UdpSocket,
+    read_control: ReadControl,
 }
 
 impl StdUDPReader {
     fn create_for_sockets(
         socket_v4: &Option<UdpSocket>,
         socket_v6: &Option<UdpSocket>,
+        read_control: &ReadControl,
     ) -> Vec<Self> {
         let mut result = Vec::with_capacity(2);
 
         if let Some(socket) = socket_v4 {
             result.push(StdUDPReader {
                 wrapped: clone_socket(socket),
+                read_control: read_control.clone(),
             });
         }
 
         if let Some(socket) = socket_v6 {
             result.push(StdUDPReader {
                 wrapped: clone_socket(socket),
+                read_control: read_control.clone(),
             });
         }
 
@@ -90,12 +112,39 @@ impl Reader<StdEndpoint> for StdUDPReader {
         let mut control_buf = [0u8; get_pktinfo_buffer_size()];
 
         // receive packet with ancillary data
-        let recvmsg_result: RecvMsg<'_, '_, SockaddrStorage> = recvmsg(
-            self.wrapped.as_raw_fd(),
-            &mut slices_to_write,
-            Some(&mut control_buf),
-            MsgFlags::empty(),
-        )?;
+        let recvmsg_result: RecvMsg<'_, '_, SockaddrStorage> = loop {
+            if self.read_control.is_stopped() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "UDP reader stopped",
+                ));
+            }
+
+            match recvmsg(
+                self.wrapped.as_raw_fd(),
+                &mut slices_to_write,
+                Some(&mut control_buf),
+                MsgFlags::empty(),
+            ) {
+                Ok(result) => break result,
+                Err(error) => {
+                    let error: io::Error = error.into();
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) {
+                        if self.read_control.is_stopped() {
+                            return Err(io::Error::new(
+                                io::ErrorKind::Interrupted,
+                                "UDP reader stopped",
+                            ));
+                        }
+                        continue;
+                    }
+                    return Err(error);
+                }
+            }
+        };
 
         let recv_address = {
             let recv_address = recvmsg_result.address.expect("address should exist");
@@ -198,6 +247,7 @@ impl Endpoint for StdEndpoint {
 pub struct StdUDP {
     socket_v4: Option<UdpSocket>,
     socket_v6: Option<UdpSocket>,
+    read_control: ReadControl,
 }
 
 impl StdUDP {
@@ -235,23 +285,30 @@ impl StdUDP {
 
         let socket_v4 = Self::bind_v4(port);
 
-        let (socket_v4, socket_v6) = match (socket_v4, socket_v6) {
-            (Err(err4), Err(err6)) => {
-                return Err(io::Error::other(format!(
-                    "Failed to bind UDP sockets for both IPv4 and IPv6. \
+        let (socket_v4, socket_v6): (Option<UdpSocket>, Option<UdpSocket>) =
+            match (socket_v4, socket_v6) {
+                (Err(err4), Err(err6)) => {
+                    return Err(io::Error::other(format!(
+                        "Failed to bind UDP sockets for both IPv4 and IPv6. \
                      IPv4 error: {err4}; IPv6 error: {err6}"
-                )));
-            }
-            (socket_v4, socket_v6) => (
-                socket_v4.ok().map(Into::into),
-                socket_v6.ok().map(Into::into),
-            ),
-        };
+                    )));
+                }
+                (socket_v4, socket_v6) => (
+                    socket_v4.ok().map(Into::into),
+                    socket_v6.ok().map(Into::into),
+                ),
+            };
+
+        for socket in [&socket_v4, &socket_v6].into_iter().flatten() {
+            socket.set_read_timeout(Some(UDP_READ_TIMEOUT))?;
+        }
 
         debug_assert!(socket_v4.is_some() || socket_v6.is_some());
 
+        let read_control = ReadControl::new();
+
         // create readers
-        let readers = StdUDPReader::create_for_sockets(&socket_v4, &socket_v6);
+        let readers = StdUDPReader::create_for_sockets(&socket_v4, &socket_v6, &read_control);
 
         // create writer
         let writer = StdUDPWriter {
@@ -263,6 +320,7 @@ impl StdUDP {
         let owner = StdUDP {
             socket_v4,
             socket_v6,
+            read_control,
         };
 
         Ok((readers, writer, owner))
@@ -271,8 +329,7 @@ impl StdUDP {
 
 impl Drop for StdUDP {
     fn drop(&mut self) {
-        self.socket_v4.as_ref().map(shutdown_socket);
-        self.socket_v6.as_ref().map(shutdown_socket);
+        self.read_control.stop();
     }
 }
 
