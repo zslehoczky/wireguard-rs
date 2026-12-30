@@ -194,10 +194,8 @@ fn parse_key_value_pair(line: &str) -> Result<(&str, &str), ConfigError> {
 mod tests {
     use super::*;
 
-    fn parse_from_text(text: &'static str) -> Result<ConfigOperation, ConfigError> {
-        let string_buffer = text.to_string();
-
-        parse_config_operation(string_buffer.lines().take_while(|&line| !line.is_empty()))
+    fn parse_from_text(text: &str) -> Result<ConfigOperation, ConfigError> {
+        parse_config_operation(text.lines().take_while(|&line| !line.is_empty()))
     }
 
     fn unwrap_config_operation(
@@ -229,10 +227,12 @@ mod tests {
     #[test]
     fn set_parses_typed_operations() {
         const PUBLIC_KEY: &str = "0101010101010101010101010101010101010101010101010101010101010101";
-        const INPUT: &str = "set=1\nlisten_port=51820\nfwmark=0\npublic_key=0101010101010101010101010101010101010101010101010101010101010101\nallowed_ip=192.0.2.1/32\n\n";
+        let input = format!(
+            "set=1\nlisten_port=51820\nfwmark=0\npublic_key={PUBLIC_KEY}\nallowed_ip=192.0.2.1/32\n\n"
+        );
 
         assert_eq!(
-            unwrap_config_operation(parse_from_text(INPUT)),
+            unwrap_config_operation(parse_from_text(&input)),
             ConfigOperation::Set(vec![
                 Operation::ListenPort(51820),
                 Operation::FwMark(None),
