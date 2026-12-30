@@ -60,20 +60,10 @@ jobs:
     - name: Run Continuous Integration Checks (macOS)
       if: runner.os == 'macOS'
       run: just build check-fmt test
-    - name: Capture AppArmor denials (Linux)
-      if: failure() && steps.ci_linux.conclusion == 'failure' && runner.os == 'Linux'
-      run: sudo journalctl -k --no-pager | grep 'apparmor="DENIED"' > /tmp/apparmor-denials.log || true
     - name: Save CI log (Linux)
       if: failure() && steps.ci_linux.conclusion == 'failure' && runner.os == 'Linux'
       uses: actions/upload-artifact@v4
       with:
         name: wg_client.log
         path: /tmp/wg_client.log
-        retention-days: 7
-    - name: Save AppArmor log (Linux)
-      if: failure() && steps.ci_linux.conclusion == 'failure' && runner.os == 'Linux'
-      uses: actions/upload-artifact@v4
-      with:
-        name: apparmor-denials.log
-        path: /tmp/apparmor-denials.log
         retention-days: 7
