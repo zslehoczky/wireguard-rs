@@ -4,7 +4,7 @@ mod error;
 mod get;
 mod set;
 
-pub use config_operation::{ConfigOperation, parse_config_operation};
+pub use config_operation::{ConfigOperation, Operation, PeerConfig, parse_config_operation};
 pub use config_response::write_config_response;
 pub use error::ConfigError;
 
@@ -16,7 +16,7 @@ use wg_crypto::PSK;
 use wg_traits::Configuration;
 
 use get::serialize;
-use set::LineParser;
+use set::apply;
 
 /// The goal of the configuration interface is, among others,
 /// to hide the IO implementations (over which the WG device is generic),
@@ -49,14 +49,10 @@ pub fn handle_config_operation<
 
             Ok(serialize(config))
         }
-        ConfigOperation::Set(key_value_pairs) => {
+        ConfigOperation::Set(operations) => {
             log::debug!("UAPI, Set operation");
 
-            let mut parser = LineParser::new(config);
-            for (k, v) in key_value_pairs {
-                parser.parse_line(&k, &v)?;
-            }
-            parser.finalize();
+            apply(operations, config)?;
 
             Ok(String::new())
         }
