@@ -76,13 +76,13 @@ pub fn parse_config_operation<'a, I: Iterator<Item = &'a str>>(
                     if let Some(peer) = peer.take() {
                         operations.push(Operation::Peer(peer));
                     }
-                    peer = Some(PeerConfig::new(parse_public_key(&value)?));
+                    peer = Some(PeerConfig::new(parse_public_key(value)?));
                     continue;
                 }
 
                 match peer.as_mut() {
-                    Some(peer) => parse_peer_operation(peer, &key, &value)?,
-                    None => parse_interface_operation(&mut operations, &key, &value)?,
+                    Some(peer) => parse_peer_operation(peer, key, value)?,
+                    None => parse_interface_operation(&mut operations, key, value)?,
                 }
             }
 
