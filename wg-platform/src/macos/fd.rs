@@ -16,18 +16,6 @@ impl Fd {
         }
     }
 
-    pub fn as_raw_fd(&self) -> RawFd {
-        self.fd.as_raw_fd()
-    }
-
-    pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
-        let bytes_read = unsafe { libc::write(self.fd.as_raw_fd(), buf.as_ptr() as _, buf.len()) };
-        if bytes_read < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(bytes_read as usize)
-    }
-
     pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         let bytes_read =
             unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr() as _, buf.len()) };

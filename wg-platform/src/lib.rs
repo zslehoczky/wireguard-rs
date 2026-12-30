@@ -15,6 +15,8 @@ mod linux {
 
 mod unix;
 
+mod tun_io;
+
 // Dummy implementations for testing
 #[cfg(feature = "dummy")]
 pub mod dummy;
