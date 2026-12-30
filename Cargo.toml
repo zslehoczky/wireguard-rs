@@ -50,7 +50,8 @@ treebitmap = { package = "ip_network_table-deps-treebitmap", version = "0.5" }
 libc = "0.2"
 
 # macOS dependencies
-nix = { version = "0.30", features = ["ioctl", "net", "socket", "uio"] }
+nix = { version = "0.30", features = ["net", "socket", "uio"] }
+tun-rs = { version = "2.8.21", default-features = false }
 
 # Dev dependencies
 pnet = "0.35"

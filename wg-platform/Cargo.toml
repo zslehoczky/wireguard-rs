@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 wg-traits = { path = "../wg-traits" }
 log.workspace = true
+tun-rs.workspace = true
 hex = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 

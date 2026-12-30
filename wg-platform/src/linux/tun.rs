@@ -1,21 +1,13 @@
 use std::error::Error;
 use std::fmt;
+use std::io;
 use std::mem;
-use std::os::raw::c_short;
 use std::os::unix::io::RawFd;
 
-use wg_traits::tun::{PlatformTun, Reader, Status, Tun, Writer};
+use crate::tun_io::{self, TunRsReader, TunRsWriter};
+use wg_traits::tun::{PlatformTun, Status, Tun};
 
-const TUNSETIFF: u64 = 0x4004_54ca;
-const CLONE_DEVICE_PATH: &[u8] = b"/dev/net/tun\0";
 const NETLINK_BUFFER_SIZE: usize = 1 << 12; // 4096 bytes
-
-#[repr(C)]
-struct Ifreq {
-    name: [u8; libc::IFNAMSIZ],
-    flags: c_short,
-    _pad: [u8; 64],
-}
 
 // man 7 rtnetlink
 // Layout from: https://elixir.bootlin.com/linux/latest/source/include/uapi/linux/rtnetlink.h#L516
@@ -31,13 +23,8 @@ struct IfInfomsg {
 
 pub struct LinuxTun {}
 
-pub struct LinuxTunReader {
-    fd: RawFd,
-}
-
-pub struct LinuxTunWriter {
-    fd: RawFd,
-}
+pub type LinuxTunReader = TunRsReader;
+pub type LinuxTunWriter = TunRsWriter;
 
 pub struct LinuxTunStatus {
     events: Vec<wg_traits::tun::TunEvent>,
@@ -49,23 +36,17 @@ pub struct LinuxTunStatus {
 #[derive(Debug)]
 pub enum LinuxTunError {
     InvalidTunDeviceName,
-    FailedToOpenCloneDevice,
-    SetIFFIoctlFailed,
+    Tun(io::Error),
     GetMTUIoctlFailed,
     NetlinkFailure,
-    Closed, // TODO
+    Closed,
 }
 
 impl fmt::Display for LinuxTunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LinuxTunError::InvalidTunDeviceName => write!(f, "Invalid name (too long)"),
-            LinuxTunError::FailedToOpenCloneDevice => {
-                write!(f, "Failed to obtain fd for clone device")
-            }
-            LinuxTunError::SetIFFIoctlFailed => {
-                write!(f, "set_iff ioctl failed (insufficient permissions?)")
-            }
+            LinuxTunError::Tun(err) => write!(f, "failed to create TUN device: {err}"),
             LinuxTunError::Closed => write!(f, "The tunnel has been closed"),
             LinuxTunError::GetMTUIoctlFailed => write!(f, "ifmtu ioctl failed"),
             LinuxTunError::NetlinkFailure => write!(f, "Netlink listener error"),
@@ -75,38 +56,9 @@ impl fmt::Display for LinuxTunError {
 
 impl Error for LinuxTunError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        unimplemented!()
-    }
-
-    fn description(&self) -> &str {
-        unimplemented!()
-    }
-}
-
-impl LinuxTunReader {
-    pub fn read(&self, buf: &mut [u8], offset: usize) -> Result<usize, LinuxTunError> {
-        /*
-        debug_assert!(
-            offset < buf.len(),
-            "There is no space for the body of the read"
-        );
-        */
-        let n: isize =
-            unsafe { libc::read(self.fd, buf[offset..].as_mut_ptr() as _, buf.len() - offset) };
-        if n < 0 {
-            Err(LinuxTunError::Closed)
-        } else {
-            // conversion is safe
-            Ok(n as usize)
-        }
-    }
-}
-
-impl LinuxTunWriter {
-    pub fn write(&self, src: &[u8]) -> Result<(), LinuxTunError> {
-        match unsafe { libc::write(self.fd, src.as_ptr() as _, src.len() as _) } {
-            -1 => Err(LinuxTunError::Closed),
-            _ => Ok(()),
+        match self {
+            LinuxTunError::Tun(err) => Some(err),
+            _ => None,
         }
     }
 }
@@ -306,58 +258,27 @@ impl LinuxTun {
     pub fn create(
         name: &str,
     ) -> Result<(Vec<LinuxTunReader>, LinuxTunWriter, LinuxTunStatus), LinuxTunError> {
-        // construct request struct
-        let mut req = Ifreq {
-            name: [0u8; libc::IFNAMSIZ],
-            flags: (libc::IFF_TUN | libc::IFF_NO_PI) as c_short,
-            _pad: [0u8; 64],
-        };
-
-        // sanity check length of device name
-        let bs = name.as_bytes();
-        if bs.len() > libc::IFNAMSIZ - 1 {
+        if name.len() > libc::IFNAMSIZ - 1 {
             return Err(LinuxTunError::InvalidTunDeviceName);
         }
-        req.name[..bs.len()].copy_from_slice(bs);
-
-        // open clone device
-        let fd: RawFd = match unsafe { libc::open(CLONE_DEVICE_PATH.as_ptr() as _, libc::O_RDWR) } {
-            -1 => return Err(LinuxTunError::FailedToOpenCloneDevice),
-            fd => fd,
-        };
-        assert!(fd >= 0);
-
-        // create TUN device
-        if unsafe { libc::ioctl(fd, TUNSETIFF as _, &req) } < 0 {
-            return Err(LinuxTunError::SetIFFIoctlFailed);
+        let device = tun_io::create_device(name).map_err(LinuxTunError::Tun)?;
+        let interface_name = device.name().map_err(LinuxTunError::Tun)?;
+        let interface_name_bytes = interface_name.as_bytes();
+        if interface_name_bytes.len() > libc::IFNAMSIZ - 1 {
+            return Err(LinuxTunError::InvalidTunDeviceName);
         }
+        let mut name_buffer = [0u8; libc::IFNAMSIZ];
+        name_buffer[..interface_name_bytes.len()].copy_from_slice(interface_name_bytes);
 
-        // create PlatformTunMTU instance
         Ok((
-            vec![LinuxTunReader { fd }], // TODO: use multi-queue for Linux
-            LinuxTunWriter { fd },
-            LinuxTunStatus::new(req.name)?,
+            vec![TunRsReader::new(device.clone())],
+            TunRsWriter::new(device),
+            LinuxTunStatus::new(name_buffer)?,
         ))
     }
 }
 
 // Trait implementations
-
-impl Reader for LinuxTunReader {
-    type Error = LinuxTunError;
-
-    fn read(&self, buf: &mut [u8], offset: usize) -> Result<usize, Self::Error> {
-        self.read(buf, offset)
-    }
-}
-
-impl Writer for LinuxTunWriter {
-    type Error = LinuxTunError;
-
-    fn write(&self, src: &[u8]) -> Result<(), Self::Error> {
-        self.write(src)
-    }
-}
 
 impl Status for LinuxTunStatus {
     type Error = LinuxTunError;
