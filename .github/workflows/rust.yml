@@ -17,13 +17,17 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - macos-latest
+          - macos-26
           - ubuntu-24.04
 
     runs-on: ${{ matrix.os }}
 
     steps:
     - uses: actions/checkout@v4
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@1.101.0
+      with:
+        components: clippy, rustfmt
     - name: Cache
       uses: actions/cache@v4
       with:
