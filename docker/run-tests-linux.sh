@@ -7,6 +7,7 @@
 set -e
 
 INTERFACE="wg10"
+CLIENT_KEY_FILE="/etc/wireguard/${INTERFACE}.key"
 
 cleanup() {
     echo "[+] Cleaning up..."
@@ -20,6 +21,7 @@ cleanup() {
     fi
 
     rm -f /tmp/client_key 2>/dev/null || true
+    sudo rm -f "$CLIENT_KEY_FILE" 2>/dev/null || true
     echo "[+] Cleanup complete"
 }
 
@@ -105,8 +107,9 @@ sudo ip link set "$INTERFACE" up
 
 # configure WireGuard peer for the server
 echo "[+] Configuring WireGuard peer"
+sudo install -D -m 600 client-sk.key "$CLIENT_KEY_FILE"
 sudo wg set "$INTERFACE" \
-    private-key client-sk.key \
+    private-key "$CLIENT_KEY_FILE" \
     listen-port 0 \
     peer "$SERVER_PUBLIC_KEY" \
         allowed-ips 10.100.0.1/32,fd00::1/128 \
