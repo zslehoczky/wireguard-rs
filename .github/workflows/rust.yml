@@ -43,7 +43,9 @@ jobs:
     - name: Install cargo-hack
       run: cargo install cargo-hack --locked || [ -f ~/.cargo/bin/cargo-hack ]
     - name: Install just
-      uses: extractions/setup-just@v2
+      uses: extractions/setup-just@dd310ad5a97d8e7b41793f8ef055398d51ad4de6
+      with:
+        just-version: '1.60'
     - name: Install WireGuard tools (Linux)
       if: runner.os == 'Linux'
       run: sudo apt-get update && sudo apt-get install -y wireguard-tools
