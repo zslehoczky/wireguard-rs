@@ -10,7 +10,7 @@ use wg_traits::{
     udp::PlatformUDP,
 };
 use wg_uapi::uapi::{
-    ConfigError, ConfigOperation, handle_config_operation, parse_config_operation,
+    ConfigError, ConfigOperation, Response, handle_config_operation, parse_config_operation,
     write_config_response,
 };
 
@@ -21,10 +21,7 @@ use crate::wireguard::WireGuard;
 use super::line_reader::{ReadOutcome, read_line_block};
 
 pub enum ConfigMessage {
-    UapiConfigOperation(
-        ConfigOperation,
-        crossbeam_channel::Sender<Result<String, ConfigError>>,
-    ),
+    UapiConfigOperation(ConfigOperation, crossbeam_channel::Sender<Response>),
     TunUp(usize),
     TunDown,
 }
@@ -90,11 +87,11 @@ fn uapi_config_message_handler(
 
     loop {
         let response = match handle_uapi_stream(&config_sender, &mut reader) {
-            Ok(ReadOutcome::Ready(val)) => Ok(val),
+            Ok(ReadOutcome::Ready(response)) => response,
             Ok(ReadOutcome::Eof) => {
                 break;
             }
-            Err(err) => Err(err),
+            Err(err) => Response::Error(err),
         };
 
         let mut writer = BufWriter::new(reader.get_mut());
@@ -108,7 +105,7 @@ fn uapi_config_message_handler(
 fn handle_uapi_stream<S: Read>(
     config_sender: &crossbeam_channel::Sender<ConfigMessage>,
     reader: &mut BufReader<S>,
-) -> Result<ReadOutcome<String>, ConfigError> {
+) -> Result<ReadOutcome<Response>, ConfigError> {
     let request_text = match read_line_block(reader) {
         Ok(ReadOutcome::Ready(val)) => val,
         Ok(ReadOutcome::Eof) => {
@@ -133,7 +130,9 @@ fn handle_uapi_stream<S: Read>(
         ))
         .expect("channel should be open while this loop is running");
 
-    Ok(ReadOutcome::Ready(config_result_receiver.recv().expect(
-        "channel should be open until result is received",
-    )?))
+    Ok(ReadOutcome::Ready(
+        config_result_receiver
+            .recv()
+            .expect("channel should be open until result is received"),
+    ))
 }

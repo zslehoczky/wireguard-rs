@@ -2,11 +2,20 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 use wg_traits::Configuration;
 
-use super::{PeerState, error::ConfigError};
+use super::{DeviceState, PeerState, error::ConfigError};
 
-pub fn serialize<C: Configuration<ConfigError, PeerState, PublicKey, StaticSecret>>(
+pub fn snapshot<C: Configuration<ConfigError, PeerState, PublicKey, StaticSecret>>(
     config: &C,
-) -> String {
+) -> DeviceState {
+    DeviceState {
+        private_key: config.get_private_key().map(|key| key.to_bytes()),
+        listen_port: config.get_listen_port(),
+        fwmark: config.get_fwmark(),
+        peers: config.get_peers(),
+    }
+}
+
+pub fn serialize(state: DeviceState) -> String {
     let mut result_pieces = Vec::new();
 
     let mut write = |key: &'static str, value: String| {
@@ -19,20 +28,20 @@ pub fn serialize<C: Configuration<ConfigError, PeerState, PublicKey, StaticSecre
     };
 
     // serialize interface
-    if let Some(sk) = config.get_private_key() {
-        write("private_key", hex::encode(sk.to_bytes()))
+    if let Some(private_key) = state.private_key {
+        write("private_key", hex::encode(private_key))
     }
 
-    if let Some(port) = config.get_listen_port() {
+    if let Some(port) = state.listen_port {
         write("listen_port", port.to_string())
     }
 
-    if let Some(fwmark) = config.get_fwmark() {
+    if let Some(fwmark) = state.fwmark {
         write("fwmark", fwmark.to_string())
     }
 
     // serialize all peers
-    let mut peers = config.get_peers();
+    let mut peers = state.peers;
     while let Some(p) = peers.pop() {
         write("public_key", hex::encode(p.public_key.as_bytes()));
         write("preshared_key", hex::encode(p.preshared_key));

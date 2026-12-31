@@ -4,8 +4,8 @@ mod error;
 mod get;
 mod set;
 
-pub use config_operation::{ConfigOperation, parse_config_operation};
-pub use config_response::write_config_response;
+pub use config_operation::{ConfigOperation, Operation, PeerConfig, parse_config_operation};
+pub use config_response::{Response, Status, write_config_response};
 pub use error::ConfigError;
 
 use std::net::{IpAddr, SocketAddr};
@@ -15,8 +15,8 @@ use x25519_dalek::{PublicKey, StaticSecret};
 use wg_crypto::PSK;
 use wg_traits::Configuration;
 
-use get::serialize;
-use set::LineParser;
+use get::snapshot;
+use set::apply;
 
 /// The goal of the configuration interface is, among others,
 /// to hide the IO implementations (over which the WG device is generic),
@@ -37,28 +37,32 @@ pub struct PeerState {
     pub preshared_key: PSK,
 }
 
+pub struct DeviceState {
+    pub private_key: Option<[u8; 32]>,
+    pub listen_port: Option<u16>,
+    pub fwmark: Option<u32>,
+    pub peers: Vec<PeerState>,
+}
+
 pub fn handle_config_operation<
     C: Configuration<ConfigError, PeerState, PublicKey, StaticSecret>,
 >(
     config_operation: ConfigOperation,
     config: &mut C,
-) -> Result<String, ConfigError> {
+) -> Response {
     match config_operation {
         ConfigOperation::Get => {
             log::debug!("UAPI, Get operation");
 
-            Ok(serialize(config))
+            Response::Get(snapshot(config))
         }
-        ConfigOperation::Set(key_value_pairs) => {
+        ConfigOperation::Set(operations) => {
             log::debug!("UAPI, Set operation");
 
-            let mut parser = LineParser::new(config);
-            for (k, v) in key_value_pairs {
-                parser.parse_line(&k, &v)?;
+            match apply(operations, config) {
+                Ok(()) => Response::Set(Status::Success),
+                Err(err) => Response::Error(err),
             }
-            parser.finalize();
-
-            Ok(String::new())
         }
     }
 }
