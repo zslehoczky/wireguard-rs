@@ -10,7 +10,9 @@ wg-crypto = { path = "../wg-crypto" }
 wg-traits = { path = "../wg-traits" }
 
 hex.workspace = true
-libc.workspace = true
 log.workspace = true
 subtle.workspace = true
 x25519-dalek.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
