@@ -65,3 +65,10 @@ impl ConfigError {
         }
     }
 }
+
+#[cfg(windows)]
+impl ConfigError {
+    pub fn errno(&self) -> i32 {
+        unimplemented!()
+    }
+}
